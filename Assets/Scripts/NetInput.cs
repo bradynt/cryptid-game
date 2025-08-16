@@ -6,6 +6,9 @@ using UnityEngine;
 public enum InputButton
 {
     Jump,
+    Sprint,
+    Interact,
+    Crouch
 }
 
 public struct NetInput : INetworkInput
