@@ -1,35 +1,19 @@
-using System;
-using System.Collections.Generic;
 using System.Collections;
-using System.Threading.Tasks;
 using Fusion;
-using Fusion.Sockets;
 using UnityEngine;
+using System.Collections.Generic;
+using Fusion.Sockets;
+using System;
 using UnityEngine.InputSystem;
+using System.Threading.Tasks;
 using MultiClimb.Menu;
 using Fusion.Menu;
 
+
 public class InputManager : SimulationBehaviour, IBeforeUpdate, INetworkRunnerCallbacks
 {
-    // Input Actions (generated from GameInput.inputactions)
-    private GameInput _input;
-
-    // Net input accumulator (same struct you already use)
     private NetInput accumulatedInput;
     private bool resetInput;
-
-    void OnEnable()
-    {
-        _input = new GameInput();
-        _input.Enable(); // enables all maps (or just _input.Player if you add more later)
-    }
-
-    void OnDisable()
-    {
-        _input?.Dispose();
-        _input = null;
-    }
-
     void IBeforeUpdate.BeforeUpdate()
     {
         if (resetInput)
@@ -38,8 +22,7 @@ public class InputManager : SimulationBehaviour, IBeforeUpdate, INetworkRunnerCa
             accumulatedInput = default;
         }
 
-        // Toggle cursor lock (same behavior as before)
-        var keyboard = Keyboard.current;
+        Keyboard keyboard = Keyboard.current;
         if (keyboard != null && (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame || keyboard.escapeKey.wasPressedThisFrame))
         {
             if (Cursor.lockState == CursorLockMode.Locked)
@@ -54,72 +37,118 @@ public class InputManager : SimulationBehaviour, IBeforeUpdate, INetworkRunnerCa
             }
         }
 
-        // Only capture gameplay input when cursor is locked
+        // Accumulate input only when the cursor is locked.
         if (Cursor.lockState != CursorLockMode.Locked)
             return;
 
-        // --- Read from Input Actions (instead of Keyboard/Mouse directly) ---
+        NetworkButtons buttons = default;
 
-        // Movement (Vector2). Keep magnitude (only clamp later in OnInput if > 1).
-        accumulatedInput.Direction += _input.Player.Move.ReadValue<Vector2>();
+        Mouse mouse = Mouse.current;
+        if (mouse != null)
+        {
+            Vector2 mouseDelta = mouse.delta.ReadValue();
+            Vector2 LookRotationDelta = new(-mouseDelta.y, mouseDelta.x);
+            accumulatedInput.LookDelta += LookRotationDelta;
+        }
 
-        // Look: your code expects (pitch,yaw) = (-mouseY, mouseX)
-        Vector2 look = _input.Player.Look.ReadValue<Vector2>();
-        accumulatedInput.LookDelta += new Vector2(-look.y, look.x);
+        if (keyboard != null)
+        {
+            Vector2 moveDirection = Vector2.zero;
 
-        // Buttons
-        var buttons = accumulatedInput.Buttons;
-        buttons.Set(InputButton.Jump,     _input.Player.Jump.IsPressed());
-        buttons.Set(InputButton.Sprint,   _input.Player.Sprint.IsPressed());
-        buttons.Set(InputButton.Interact, _input.Player.Interact.IsPressed());
-        buttons.Set(InputButton.Crouch,   _input.Player.Crouch.IsPressed());
-        // Add more buttons as needed, following the same pattern
-        // Example: buttons.Set(InputButton.SomeAction, _input.Player.SomeAction.IsPressed());
-        accumulatedInput.Buttons = buttons;
+            if (keyboard.wKey.isPressed)
+                moveDirection += Vector2.up;
+            if (keyboard.sKey.isPressed)
+                moveDirection += Vector2.down;
+            if (keyboard.aKey.isPressed)
+                moveDirection += Vector2.left;
+            if (keyboard.dKey.isPressed)
+                moveDirection += Vector2.right;
+
+            accumulatedInput.Direction += moveDirection;
+            buttons.Set(InputButton.Jump, keyboard.spaceKey.isPressed);
+
+        }
+
+        accumulatedInput.Buttons = new NetworkButtons(accumulatedInput.Buttons.Bits | buttons.Bits);
+
     }
 
-    // --- Fusion callbacks ---
-
     void INetworkRunnerCallbacks.OnConnectedToServer(NetworkRunner runner) { }
+
     void INetworkRunnerCallbacks.OnConnectFailed(NetworkRunner runner, NetAddress remoteAddress, NetConnectFailedReason reason) { }
-    void INetworkRunnerCallbacks.OnConnectRequest(NetworkRunner runner, NetworkRunnerCallbackArgs.ConnectRequest request, byte[] token) { }
-    void INetworkRunnerCallbacks.OnCustomAuthenticationResponse(NetworkRunner runner, Dictionary<string, object> data) { }
-    void INetworkRunnerCallbacks.OnDisconnectedFromServer(NetworkRunner runner, NetDisconnectReason reason) { }
-    void INetworkRunnerCallbacks.OnHostMigration(NetworkRunner runner, HostMigrationToken hostMigrationToken) { }
+
+    void INetworkRunnerCallbacks.OnConnectRequest(NetworkRunner runner, NetworkRunnerCallbackArgs.ConnectRequest request, byte[] token)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnCustomAuthenticationResponse(NetworkRunner runner, Dictionary<string, object> data)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnDisconnectedFromServer(NetworkRunner runner, NetDisconnectReason reason)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnHostMigration(NetworkRunner runner, HostMigrationToken hostMigrationToken)
+    {
+    }
 
     void INetworkRunnerCallbacks.OnInput(NetworkRunner runner, NetworkInput input)
     {
-        // Preserve analog magnitude; only clamp if over 1 (e.g., WASD diagonal)
-        if (accumulatedInput.Direction.sqrMagnitude > 1f)
-            accumulatedInput.Direction = accumulatedInput.Direction.normalized;
-
+        accumulatedInput.Direction.Normalize();
         input.Set(accumulatedInput);
-
-        // Prepare for next tick/frame
         resetInput = true;
-        // Mouse/gamepad deltas must not leak across ticks
+        // Reset accumulated input after sending it to the network.
+
+        // We have to reset look delta immediately because we don't want mouse input being reused if another tick is executed during the same frame.
         accumulatedInput.LookDelta = default;
     }
 
-    void INetworkRunnerCallbacks.OnInputMissing(NetworkRunner runner, PlayerRef player, NetworkInput input) { }
-    void INetworkRunnerCallbacks.OnObjectEnterAOI(NetworkRunner runner, NetworkObject obj, PlayerRef player) { }
-    void INetworkRunnerCallbacks.OnObjectExitAOI(NetworkRunner runner, NetworkObject obj, PlayerRef player) { }
+    void INetworkRunnerCallbacks.OnInputMissing(NetworkRunner runner, PlayerRef player, NetworkInput input)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnObjectEnterAOI(NetworkRunner runner, NetworkObject obj, PlayerRef player)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnObjectExitAOI(NetworkRunner runner, NetworkObject obj, PlayerRef player)
+    {
+    }
 
     void INetworkRunnerCallbacks.OnPlayerJoined(NetworkRunner runner, PlayerRef player)
     {
         if (player == runner.LocalPlayer)
         {
             Cursor.lockState = CursorLockMode.Locked;
-            Cursor.visible = false;
+            Cursor.visible = false; // Lock the cursor for the local player
         }
+
     }
 
-    void INetworkRunnerCallbacks.OnPlayerLeft(NetworkRunner runner, PlayerRef player) { }
-    void INetworkRunnerCallbacks.OnReliableDataProgress(NetworkRunner runner, PlayerRef player, ReliableKey key, float progress) { }
-    void INetworkRunnerCallbacks.OnReliableDataReceived(NetworkRunner runner, PlayerRef player, ReliableKey key, ArraySegment<byte> data) { }
-    void INetworkRunnerCallbacks.OnSceneLoadDone(NetworkRunner runner) { }
-    void INetworkRunnerCallbacks.OnSceneLoadStart(NetworkRunner runner) { }
-    void INetworkRunnerCallbacks.OnSessionListUpdated(NetworkRunner runner, List<SessionInfo> sessionList) { }
+    void INetworkRunnerCallbacks.OnPlayerLeft(NetworkRunner runner, PlayerRef player)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnReliableDataProgress(NetworkRunner runner, PlayerRef player, ReliableKey key, float progress)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnReliableDataReceived(NetworkRunner runner, PlayerRef player, ReliableKey key, ArraySegment<byte> data)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnSceneLoadDone(NetworkRunner runner)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnSceneLoadStart(NetworkRunner runner)
+    {
+    }
+
+    void INetworkRunnerCallbacks.OnSessionListUpdated(NetworkRunner runner, List<SessionInfo> sessionList)
+    {
+    }
 
     async void INetworkRunnerCallbacks.OnShutdown(NetworkRunner runner, ShutdownReason shutdownReason)
     {
@@ -132,7 +161,11 @@ public class InputManager : SimulationBehaviour, IBeforeUpdate, INetworkRunnerCa
             await FindFirstObjectByType<MenuConnectionBehaviour>(FindObjectsInactive.Include).DisconnectAsync(ConnectFailReason.Disconnect);
             FindFirstObjectByType<FusionMenuUIGameplay>(FindObjectsInactive.Include).Controller.Show<FusionMenuUIMain>();
         }
-    }
 
+
+    }
     void INetworkRunnerCallbacks.OnUserSimulationMessage(NetworkRunner runner, SimulationMessagePtr message) { }
+
+
 }
+
